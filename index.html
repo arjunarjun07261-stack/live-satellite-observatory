@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Orbital Atlas — 3D Live Satellite Observatory</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- 3D WebGL Viewport (Main Scene + Scissored Sat-Eye PiP) -->
+    <div id="globe-stage">
+      <canvas id="webgl-canvas"></canvas>
+      <canvas id="fallback-2d-canvas" class="hidden"></canvas>
+      <div id="sat-labels-layer"></div>
+
+      <!-- Sat-Eye Fullscreen Reticle Overlay -->
+      <div id="sat-eye-fullscreen-hud" class="hidden">
+        <div class="reticle-corner tl"></div>
+        <div class="reticle-corner tr"></div>
+        <div class="reticle-corner bl"></div>
+        <div class="reticle-corner br"></div>
+        <div class="reticle-crosshair">
+          <div class="crosshair-ring"></div>
+          <div class="crosshair-dot"></div>
+        </div>
+        <div class="sat-eye-banner">
+          <span class="live-dot"></span>
+          <span id="sat-eye-full-title">SAT-EYE NADIR CAM • ISS (ZARYA)</span>
+          <span id="sat-eye-full-coords">LAT 0.00° • LON 0.00° • ALT 420 km</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Top Mission Control HUD -->
+    <header class="hud-topbar">
+      <div class="brand-cluster">
+        <div class="orbital-logo" aria-hidden="true">
+          <span class="logo-core"></span>
+          <span class="logo-ring"></span>
+        </div>
+        <div class="brand-text">
+          <h1>ORBITAL ATLAS</h1>
+          <span class="brand-sub">3D LIVE SATELLITE OBSERVATORY</span>
+        </div>
+      </div>
+
+      <nav class="mode-tabs" role="tablist" aria-label="Observatory Views">
+        <button class="mode-btn active" data-view="globe" role="tab" aria-selected="true">
+          <span class="btn-icon">🌍</span>
+          <span>3D Globe</span>
+        </button>
+        <button class="mode-btn" data-view="images" role="tab" aria-selected="false">
+          <span class="btn-icon">🛰️</span>
+          <span>Live Images</span>
+        </button>
+        <button class="mode-btn" data-view="videos" role="tab" aria-selected="false">
+          <span class="btn-icon">🎥</span>
+          <span>Live Videos</span>
+        </button>
+        <button class="mode-btn" data-view="sateye" role="tab" aria-selected="false">
+          <span class="btn-icon">📡</span>
+          <span>Sat-Eye</span>
+        </button>
+      </nav>
+
+      <div class="status-cluster">
+        <div class="status-pill" id="telemetry-status-pill" title="Live API connection status">
+          <span class="live-dot" id="api-status-dot"></span>
+          <span id="api-status-text">INIT</span>
+        </div>
+        <div class="utc-clock" id="utc-clock">00:00:00 UTC</div>
+      </div>
+    </header>
+
+    <!-- 3D Globe Mode HUD Overlays -->
+    <main id="globe-hud">
+      <!-- Left Satellite Catalog Drawer -->
+      <aside id="catalog-drawer" class="glass-panel catalog-drawer">
+        <div class="panel-header">
+          <div>
+            <h2>Active Satellites</h2>
+            <p class="panel-meta"><span id="tracked-count">0</span> tracked • SGP4 live</p>
+          </div>
+          <div class="header-actions">
+            <button id="refresh-tle-btn" class="icon-btn" title="Refresh live CelesTrak TLEs">↻</button>
+            <button id="close-catalog-btn" class="icon-btn mobile-only" title="Close list">✕</button>
+          </div>
+        </div>
+
+        <div class="search-wrap">
+          <input type="search" id="sat-search" placeholder="Search ISS, Hubble, NOAA, Starlink..." autocomplete="off" />
+        </div>
+
+        <div class="filter-pills" id="category-filters">
+          <button class="filter-pill active" data-cat="all">All</button>
+          <button class="filter-pill" data-cat="stations">Stations</button>
+          <button class="filter-pill" data-cat="weather">Weather</button>
+          <button class="filter-pill" data-cat="science">Science</button>
+          <button class="filter-pill" data-cat="gps">GPS</button>
+          <button class="filter-pill" data-cat="starlink">Starlink</button>
+          <button class="filter-pill" data-cat="geo">GEO</button>
+        </div>
+
+        <div id="sat-list" class="sat-list"></div>
+      </aside>
+
+      <!-- Right Selected Satellite Telemetry Card -->
+      <section id="telemetry-card" class="glass-panel telemetry-card">
+        <div class="panel-header">
+          <div class="sat-title-group">
+            <div class="sat-badges">
+              <span class="cat-badge" id="sel-cat-badge">STATION</span>
+              <span class="sun-badge" id="sel-sun-badge">DAYLIGHT</span>
+            </div>
+            <h2 id="sel-name">ISS (ZARYA)</h2>
+            <p class="panel-meta">NORAD <span id="sel-norad">25544</span> • <span id="sel-source">CelesTrak</span></p>
+          </div>
+          <button id="close-telemetry-btn" class="icon-btn mobile-only" title="Collapse card">✕</button>
+        </div>
+
+        <div class="telemetry-grid">
+          <div class="metric-box">
+            <span class="metric-label">LATITUDE</span>
+            <span class="metric-value" id="tel-lat">--</span>
+          </div>
+          <div class="metric-box">
+            <span class="metric-label">LONGITUDE</span>
+            <span class="metric-value" id="tel-lon">--</span>
+          </div>
+          <div class="metric-box">
+            <span class="metric-label">ALTITUDE</span>
+            <span class="metric-value" id="tel-alt">--</span>
+          </div>
+          <div class="metric-box">
+            <span class="metric-label">VELOCITY</span>
+            <span class="metric-value" id="tel-vel">--</span>
+          </div>
+          <div class="metric-box">
+            <span class="metric-label">ORBIT PERIOD</span>
+            <span class="metric-value" id="tel-period">--</span>
+          </div>
+          <div class="metric-box">
+            <span class="metric-label">INCLINATION</span>
+            <span class="metric-value" id="tel-inc">--</span>
+          </div>
+        </div>
+
+        <div class="footprint-bar">
+          <div>
+            <span class="metric-label">GROUND SWATH RADIUS</span>
+            <strong id="tel-footprint">-- km</strong>
+          </div>
+          <div>
+            <span class="metric-label">LOCAL TIME AT NADIR</span>
+            <strong id="tel-local-solar">--</strong>
+          </div>
+        </div>
+
+        <div class="pass-predictor">
+          <div class="pass-header">
+            <span class="metric-label">NEXT PASS OVER OBSERVER</span>
+            <select id="observer-select" aria-label="Ground observer location">
+              <option value="28.6139,77.2090">New Delhi, IN</option>
+              <option value="28.3922,-80.6077">Cape Canaveral, US</option>
+              <option value="51.5074,-0.1278">London, UK</option>
+              <option value="35.6762,139.6503">Tokyo, JP</option>
+              <option value="40.7128,-74.0060">New York, US</option>
+              <option value="gps">Use Device GPS</option>
+            </select>
+          </div>
+          <div class="pass-result" id="tel-next-pass">Scanning 24h orbital window...</div>
+        </div>
+
+        <div class="telemetry-actions">
+          <button id="btn-follow-sat" class="action-btn primary">🎯 Lock Camera</button>
+          <button id="btn-open-sateye" class="action-btn">📡 Sat-Eye POV</button>
+        </div>
+      </section>
+
+      <!-- Live 3D Sat-Eye PiP Viewport Frame (Scissored WebGL Overlay) -->
+      <div id="sat-eye-pip" class="glass-panel sat-eye-pip" title="Click to expand Sat-Eye Nadir Camera">
+        <div class="pip-header">
+          <span class="live-dot"></span>
+          <span id="pip-title">SAT-EYE • ISS</span>
+          <button id="pip-expand-btn" class="pip-mini-btn" title="Expand Sat-Eye">⤢</button>
+        </div>
+        <div class="pip-viewport-spacer" id="pip-viewport-spacer">
+          <div class="pip-crosshair"></div>
+          <span class="pip-coords" id="pip-coords">420 km</span>
+        </div>
+      </div>
+
+      <!-- Bottom Quick Action & Time Warp Dock -->
+      <div class="bottom-dock glass-panel">
+        <div class="dock-group">
+          <button id="toggle-catalog-btn" class="dock-btn active-mobile-toggle" title="Toggle Satellite List">
+            <span>🛰️</span><span class="dock-label">Satellites</span>
+          </button>
+          <button id="toggle-telemetry-btn" class="dock-btn" title="Toggle Telemetry">
+            <span>📊</span><span class="dock-label">Telemetry</span>
+          </button>
+        </div>
+
+        <div class="dock-divider"></div>
+
+        <div class="dock-group time-warp-group" role="group" aria-label="Simulation Time Speed">
+          <button class="warp-btn" data-warp="0" title="Pause">⏸</button>
+          <button class="warp-btn active" data-warp="1" title="Real-time 1x">1×</button>
+          <button class="warp-btn" data-warp="60" title="60x Speed">60×</button>
+          <button class="warp-btn" data-warp="600" title="600x Speed">600×</button>
+          <button class="warp-btn" data-warp="3600" title="3600x Speed">3600×</button>
+          <button id="btn-sync-now" class="dock-btn" title="Snap back to current real UTC time">Live</button>
+        </div>
+
+        <div class="dock-divider"></div>
+
+        <div class="dock-group layer-toggles">
+          <button id="toggle-orbits-btn" class="dock-btn active" title="Toggle Orbital Rings">Orbits</button>
+          <button id="toggle-tracks-btn" class="dock-btn active" title="Toggle Ground Track">Track</button>
+          <button id="toggle-clouds-btn" class="dock-btn active" title="Toggle 3D Clouds">Clouds</button>
+          <button id="toggle-labels-btn" class="dock-btn active" title="Toggle 3D Labels">Labels</button>
+          <button id="toggle-pip-btn" class="dock-btn active" title="Toggle Sat-Eye PiP">PiP</button>
+          <button id="reset-cam-btn" class="dock-btn" title="Reset Global Camera">Reset</button>
+        </div>
+      </div>
+    </main>
+
+    <!-- Live Satellite Images View -->
+    <section id="images-view" class="overlay-view hidden">
+      <div class="view-container">
+        <div class="section-banner glass-panel">
+          <div>
+            <h2>Live Geostationary &amp; Deep Space Earth Imagery</h2>
+            <p>Real-time weather &amp; Earth observation captures from NOAA GOES-18, GOES-16, JMA Himawari-9, and NASA DSCOVR EPIC.</p>
+          </div>
+          <div class="banner-controls">
+            <label class="toggle-chip">
+              <input type="checkbox" id="auto-refresh-images" checked />
+              <span>Auto-Refresh (2m)</span>
+            </label>
+            <button id="refresh-all-images-btn" class="action-btn primary">↻ Refresh Feeds</button>
+          </div>
+        </div>
+
+        <div class="live-feeds-grid" id="geo-feeds-grid">
+          <!-- Populated dynamically by live-feeds.js -->
+        </div>
+
+        <!-- NASA DSCOVR EPIC Scrubber -->
+        <div class="glass-panel epic-panel">
+          <div class="epic-header">
+            <div>
+              <span class="cat-badge">L1 LAGRANGE • 1.5M KM</span>
+              <h3>NASA DSCOVR EPIC — Sunlit Earth Full Disk</h3>
+              <p id="epic-meta" class="panel-meta">Loading latest sunlit Earth disk telemetry...</p>
+            </div>
+            <div class="epic-controls">
+              <button id="epic-prev-btn" class="icon-btn" title="Previous frame">◀</button>
+              <span id="epic-counter" class="mono-tag">1 / 1</span>
+              <button id="epic-next-btn" class="icon-btn" title="Next frame">▶</button>
+              <button id="epic-play-btn" class="action-btn">▶ Spin Loop</button>
+            </div>
+          </div>
+          <div class="epic-stage">
+            <img id="epic-main-img" alt="NASA DSCOVR EPIC live Earth disk" />
+            <canvas id="epic-fallback-canvas" class="hidden"></canvas>
+          </div>
+        </div>
+
+        <!-- NASA Live Earth Search & Gallery -->
+        <div class="glass-panel gallery-panel">
+          <div class="gallery-header">
+            <div>
+              <h3>NASA Earth Observation Photo Archive</h3>
+              <p class="panel-meta">Live search powered by NASA Image &amp; Video Library</p>
+            </div>
+            <form id="nasa-img-search-form" class="search-form">
+              <input type="search" id="nasa-img-query" placeholder="Search aurora, cyclone, desert, ISS..." />
+              <button type="submit" class="action-btn primary">Search</button>
+            </form>
+          </div>
+          <div class="topic-chips" id="img-topic-chips">
+            <button class="filter-pill active" data-q="Earth from space satellite">Earth Orbit</button>
+            <button class="filter-pill" data-q="aurora borealis ISS">Auroras</button>
+            <button class="filter-pill" data-q="hurricane eye space">Hurricanes</button>
+            <button class="filter-pill" data-q="Earth at night city lights">Night Lights</button>
+            <button class="filter-pill" data-q="glacier mountains satellite">Landscapes</button>
+          </div>
+          <div class="nasa-gallery-grid" id="nasa-gallery-grid"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Live Satellite Videos & Timelapses View -->
+    <section id="videos-view" class="overlay-view hidden">
+      <div class="view-container">
+        <div class="section-banner glass-panel">
+          <div>
+            <h2>Live Satellite Motion Loops &amp; Orbital Video Streams</h2>
+            <p>Real-time NOAA geostationary cloud motion timelapses, native NASA ISS 4K/HD video feeds, and live Earth viewing.</p>
+          </div>
+          <div class="banner-controls">
+            <button id="refresh-videos-btn" class="action-btn primary">↻ Sync Live Streams</button>
+          </div>
+        </div>
+
+        <div class="video-studio-grid">
+          <!-- Left: Real-Time NOAA GOES-18 Weather Motion Video -->
+          <div class="glass-panel studio-card">
+            <div class="card-head">
+              <div>
+                <span class="cat-badge">LIVE TIMELAPSE VIDEO</span>
+                <h3>GOES-18 West • Real-Time Cloud &amp; Storm Motion</h3>
+              </div>
+              <span class="live-pill"><span class="live-dot"></span><span id="goes-loop-status">BUFFERING</span></span>
+            </div>
+            <div class="timelapse-stage">
+              <canvas id="goes-timelapse-canvas" width="678" height="678"></canvas>
+              <div class="timelapse-hud">
+                <span id="goes-frame-time">Loading UTC frames...</span>
+                <span id="goes-frame-idx">0 / 0</span>
+              </div>
+            </div>
+            <div class="timelapse-controls">
+              <button id="goes-play-btn" class="action-btn primary">⏸ Pause</button>
+              <input type="range" id="goes-scrubber" min="0" max="17" value="0" aria-label="GOES timelapse frame" />
+              <select id="goes-fps-select" aria-label="Playback speed">
+                <option value="4">4 fps</option>
+                <option value="8" selected>8 fps</option>
+                <option value="12">12 fps</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Right: Native NASA ISS & Satellite Video Player -->
+          <div class="glass-panel studio-card">
+            <div class="card-head">
+              <div>
+                <span class="cat-badge">NASA ORBITAL FEED</span>
+                <h3 id="nasa-video-title">Earth Views from the International Space Station</h3>
+              </div>
+              <span class="mono-tag" id="nasa-video-date">HD MP4</span>
+            </div>
+            <div class="video-player-wrap">
+              <video id="nasa-video-player" controls playsinline preload="metadata" loop muted></video>
+            </div>
+            <p id="nasa-video-desc" class="video-desc">Select any orbital mission feed below or search NASA's live satellite video catalog.</p>
+
+            <form id="nasa-vid-search-form" class="search-form">
+              <input type="search" id="nasa-vid-query" placeholder="Search ISS Earth, Landsat, Hubble, Mars..." />
+              <button type="submit" class="action-btn primary">Find Videos</button>
+            </form>
+          </div>
+        </div>
+
+        <!-- Playlist Grid -->
+        <div class="glass-panel playlist-panel">
+          <div class="playlist-head">
+            <h3>Orbital Video Channels</h3>
+            <div class="playlist-actions">
+              <button id="toggle-yt-live-btn" class="action-btn">📺 Toggle NASA ISS Live Embed</button>
+            </div>
+          </div>
+
+          <div id="yt-live-drawer" class="yt-live-drawer hidden">
+            <div class="yt-note">
+              <span>Live ISS Earth Stream (YouTube embed — some mobile WebViews may restrict third-party stream embeds; the native NASA MP4 &amp; GOES motion players above always run natively).</span>
+              <button id="close-yt-live-btn" class="icon-btn">✕</button>
+            </div>
+            <div class="yt-frame-wrap">
+              <iframe id="yt-live-iframe" title="NASA Live ISS Stream" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>
+            </div>
+          </div>
+
+          <div class="video-playlist-grid" id="video-playlist-grid"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Lightbox Modal for Zooming Live Images -->
+    <div id="lightbox-modal" class="lightbox hidden" role="dialog" aria-modal="true">
+      <div class="lightbox-backdrop" id="lightbox-backdrop"></div>
+      <div class="lightbox-content glass-panel">
+        <div class="lightbox-header">
+          <div>
+            <h3 id="lightbox-title">Satellite Frame</h3>
+            <p id="lightbox-subtitle" class="panel-meta"></p>
+          </div>
+          <button id="lightbox-close" class="icon-btn" title="Close">✕</button>
+        </div>
+        <div class="lightbox-img-wrap">
+          <img id="lightbox-img" alt="Zoomed satellite image" />
+        </div>
+        <p id="lightbox-desc" class="lightbox-desc"></p>
+      </div>
+    </div>
+
+    <!-- In-App Toast Container -->
+    <div id="toast-container" aria-live="polite"></div>
+  </div>
+
+  <!-- Core 3D & Orbital Propagation Libraries (with resilient offline fallbacks in JS) -->
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/satellite.js@5.0.0/dist/satellite.min.js"></script>
+
+  <!-- Pre-seeded Real Orbital & NASA/NOAA Media Data -->
+  <script src="js/tle-seed.js"></script>
+  <script src="js/media-seed.js"></script>
+
+  <!-- Observatory Modules -->
+  <script src="js/earth-textures.js"></script>
+  <script src="js/orbit-engine.js"></script>
+  <script src="js/spacecraft-models.js"></script>
+  <script src="js/live-feeds.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
